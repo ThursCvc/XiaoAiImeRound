@@ -9,23 +9,37 @@ class ModuleMain : XposedModule() {
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         if (param.packageName != TARGET_PACKAGE) return
 
-        runCatching {
-            // The IME's normal keyboard uses a square outline. When this
-            // HyperMaterial check is true, it switches to the rounded keyboard
-            // container used by the system search box.
-            val keyboardHelper = param.classLoader.loadClass(KEYBOARD_HELPER_CLASS)
-            val shouldRound = keyboardHelper.getDeclaredMethod("g")
+        var installed = 0
+        for (className in KEYBOARD_HELPER_CLASSES) {
+            val shouldRound = try {
+                val keyboardHelper = param.classLoader.loadClass(className)
+                keyboardHelper.getDeclaredMethod("g")
+            } catch (_: Throwable) {
+                // The helper is obfuscated differently between IME versions.
+                // A missing candidate is expected for the other versions.
+                continue
+            }
 
-            hook(shouldRound).intercept { true }
-            log(Log.INFO, TAG, "rounded keyboard hook installed")
-        }.onFailure {
-            log(Log.ERROR, TAG, "failed to install rounded keyboard hook", it)
+            runCatching {
+                // The IME's normal keyboard uses a square outline. When this
+                // HyperMaterial check is true, it switches to the rounded
+                // keyboard container used by the system search box.
+                hook(shouldRound).intercept { true }
+                installed++
+                log(Log.INFO, TAG, "rounded keyboard hook installed: $className")
+            }.onFailure {
+                log(Log.ERROR, TAG, "failed to hook $className", it)
+            }
+        }
+
+        if (installed == 0) {
+            log(Log.ERROR, TAG, "no supported keyboard helper class found")
         }
     }
 
     companion object {
         private const val TAG = "XiaomiImeRound"
         private const val TARGET_PACKAGE = "com.xiaomi.type"
-        private const val KEYBOARD_HELPER_CLASS = "hb.n0"
+        private val KEYBOARD_HELPER_CLASSES = listOf("hb.n0", "b62")
     }
 }
